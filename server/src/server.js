@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { env } from './config/env.js';
+import { env, isCorsOriginAllowed } from './config/env.js';
 import { getStore } from './services/store.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import commonRoutes from './routes/commonRoutes.js';
@@ -13,19 +13,32 @@ import doctorRoutes from './routes/doctorRoutes.js';
 import patientRoutes from './routes/patientRoutes.js';
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Initialize persisted local demo store only when running in Demo Mode
 if (env.demoMode) {
   getStore();
 }
 
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    if (isCorsOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    const err = new Error('Origin not allowed by CORS policy');
+    err.status = 403;
+    return callback(err);
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
+};
+
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(
-  cors({
-    origin: env.clientOrigin,
-    credentials: true,
-  })
-);
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '4mb' }));
 app.use(express.urlencoded({ extended: true, limit: '4mb' }));
 

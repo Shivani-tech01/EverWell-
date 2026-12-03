@@ -10,7 +10,13 @@ process.env.EVERWELL_SKIP_LISTEN = 'true';
 process.env.DEMO_MODE = 'true';
 process.env.EVERWELL_DEMO_STORE_PATH = testStorePath;
 
-const { env, validateRuntimeConfig } = await import('../config/env.js');
+const {
+  env,
+  validateRuntimeConfig,
+  parseOriginAllowlist,
+  compileOriginPattern,
+  isCorsOriginAllowed,
+} = await import('../config/env.js');
 const { resetDemoData } = await import('../controllers/commonController.js');
 const { default: app } = await import('../server.js');
 const { getStore, resetDemoStore, persistStore, reloadDemoStoreFromDisk } = await import('../services/store.js');
@@ -698,7 +704,75 @@ try {
     assert.equal(afterRealStat.size, beforeRealStat.size, 'Real demo-store.json size must remain identical');
   }
 
-  console.log('\nALL 18 PRODUCTION RBAC, ISOLATION, ADMIN & CONFIG SECURITY TESTS PASSED!');
+  // 19. Strict CORS allowlist, comma-separated origins, preview pattern safety & preflight verification
+  console.log('T19. CORS allowlist (Vercel prod + comma-separated + localhost + OPTIONS preflight)...');
+  const parsedOrigins = parseOriginAllowlist(
+    'https://everwell-lake.vercel.app/, https://everwell-preview.vercel.app, *, javascript:alert(1)'
+  );
+  assert.deepEqual(parsedOrigins, ['https://everwell-lake.vercel.app', 'https://everwell-preview.vercel.app']);
+  assert.equal(compileOriginPattern('*'), null);
+  assert.equal(compileOriginPattern('https://*.vercel.app'), null);
+  const previewRx = compileOriginPattern('https://everwell-lake-*-team.vercel.app');
+  assert.ok(previewRx);
+  assert.equal(
+    isCorsOriginAllowed('https://everwell-lake-abc123-team.vercel.app', {
+      allowedOrigins: parsedOrigins,
+      allowedPatterns: [previewRx],
+    }),
+    true
+  );
+  assert.equal(
+    isCorsOriginAllowed('https://evil.vercel.app', {
+      allowedOrigins: parsedOrigins,
+      allowedPatterns: [previewRx],
+    }),
+    false
+  );
+  assert.equal(isCorsOriginAllowed('http://localhost:5173'), true);
+
+  const port2 = server2.address().port;
+  const origAllowLen = env.corsAllowedOrigins.length;
+  env.corsAllowedOrigins.push('https://everwell-lake.vercel.app');
+  try {
+    const preflightOk = await fetch(`http://127.0.0.1:${port2}/api/auth/demo-accounts`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://everwell-lake.vercel.app',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization,content-type',
+      },
+    });
+    assert.equal(preflightOk.status, 204);
+    assert.equal(preflightOk.headers.get('access-control-allow-origin'), 'https://everwell-lake.vercel.app');
+    assert.equal(preflightOk.headers.get('access-control-allow-credentials'), 'true');
+
+    const healthOk = await fetch(`http://127.0.0.1:${port2}/api/health`, {
+      headers: { Origin: 'https://everwell-lake.vercel.app' },
+    });
+    assert.equal(healthOk.status, 200);
+    assert.equal(healthOk.headers.get('access-control-allow-origin'), 'https://everwell-lake.vercel.app');
+    const healthJson = await healthOk.json();
+    assert.equal(healthJson.integrations.mode, 'DEMO_MODE');
+
+    const demoOk = await fetch(`http://127.0.0.1:${port2}/api/auth/demo-accounts`, {
+      headers: { Origin: 'https://everwell-lake.vercel.app' },
+    });
+    assert.equal(demoOk.status, 200);
+    assert.equal(demoOk.headers.get('access-control-allow-origin'), 'https://everwell-lake.vercel.app');
+    const demoJson = await demoOk.json();
+    assert.equal(demoJson.demoMode, true);
+    assert.equal(demoJson.accounts.length, 6);
+
+    const blockedRes = await fetch(`http://127.0.0.1:${port2}/api/health`, {
+      headers: { Origin: 'https://evil-untrusted-origin.example' },
+    });
+    assert.equal(blockedRes.status, 403);
+    assert.equal(blockedRes.headers.get('access-control-allow-origin'), null);
+  } finally {
+    env.corsAllowedOrigins.length = origAllowLen;
+  }
+
+  console.log('\nALL 19 PRODUCTION RBAC, ISOLATION, CORS, ADMIN & CONFIG SECURITY TESTS PASSED!');
 } finally {
   if (server1) server1.close();
   if (server2) server2.close();

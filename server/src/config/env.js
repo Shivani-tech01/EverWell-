@@ -78,12 +78,71 @@ export function validateRuntimeConfig(sourceEnv = process.env) {
   };
 }
 
+export function normalizeOrigin(value = '') {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw || raw === '*') return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function parseOriginAllowlist(rawList = '') {
+  const origins = [];
+  for (const part of String(rawList || '').split(',')) {
+    const normalized = normalizeOrigin(part);
+    if (normalized && !origins.includes(normalized)) {
+      origins.push(normalized);
+    }
+  }
+  return origins;
+}
+
+export function compileOriginPattern(pattern = '') {
+  const raw = String(pattern || '').trim().replace(/\/+$/, '');
+  if (!raw || !raw.includes('*') || !raw.startsWith('https://')) return null;
+  const host = raw.slice('https://'.length);
+  if (host.includes('/') || host.startsWith('*.')) return null;
+  const firstWildcard = host.indexOf('*');
+  // Require a specific project prefix (at least 3 chars) and a concrete domain suffix (e.g. .vercel.app)
+  if (firstWildcard < 3 || !host.endsWith('.vercel.app')) return null;
+  const escaped = host
+    .split('*')
+    .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[a-z0-9-]+');
+  return new RegExp(`^https://${escaped}$`, 'i');
+}
+
+export function isCorsOriginAllowed(origin, { allowedOrigins, allowedPatterns } = {}) {
+  const normalized = normalizeOrigin(origin);
+  if (!normalized) return false;
+  const exactList = allowedOrigins || env.corsAllowedOrigins;
+  if (exactList.includes(normalized)) return true;
+  const patternList = allowedPatterns || env.corsAllowedOriginPatterns;
+  return patternList.some((rx) => rx.test(normalized));
+}
+
 const validated = validateRuntimeConfig(process.env);
+const configuredClientOrigins = parseOriginAllowlist(process.env.CLIENT_ORIGIN || '');
+const extraCorsOrigins = parseOriginAllowlist(process.env.CORS_ALLOWED_ORIGINS || '');
+const defaultLocalOrigins =
+  !validated.isProduction || validated.demoMode ? ['http://localhost:5173', 'http://127.0.0.1:5173'] : [];
+const corsAllowedOrigins = [...new Set([...configuredClientOrigins, ...extraCorsOrigins, ...defaultLocalOrigins])];
+const corsAllowedOriginPatterns = String(process.env.CORS_ALLOWED_ORIGIN_PATTERNS || '')
+  .split(',')
+  .map((p) => compileOriginPattern(p))
+  .filter(Boolean);
 
 export const env = {
   nodeEnv: validated.nodeEnv,
+  isProduction: validated.isProduction,
   port: Number(process.env.PORT || 5000),
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+  clientOrigin: configuredClientOrigins[0] || 'http://localhost:5173',
+  corsAllowedOrigins,
+  corsAllowedOriginPatterns,
   jwtSecret: validated.jwtSecret,
   demoMode: validated.demoMode,
   hasSupabase: validated.hasSupabase,

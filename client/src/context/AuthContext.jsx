@@ -30,24 +30,33 @@ export function AuthProvider({ children }) {
   const loadHealth = useCallback(async () => {
     setIntegrationsLoading(true);
     setIntegrationsError('');
-    try {
-      const h = await api.health();
-      const nextIntegrations = h?.integrations || null;
-      if (
-        !nextIntegrations ||
-        (nextIntegrations.mode !== 'DEMO_MODE' && nextIntegrations.mode !== 'LIVE_SUPABASE')
-      ) {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const h = await api.health();
+        const nextIntegrations = h?.integrations || null;
+        if (
+          !nextIntegrations ||
+          (nextIntegrations.mode !== 'DEMO_MODE' && nextIntegrations.mode !== 'LIVE_SUPABASE')
+        ) {
+          setIntegrations(null);
+          setIntegrationsError('Backend health endpoint did not return a valid environment mode.');
+        } else {
+          setIntegrations(nextIntegrations);
+        }
+        setIntegrationsLoading(false);
+        return;
+      } catch (err) {
+        const transient = !err?.status || err.status === 502 || err.status === 503 || err.status === 504;
+        if (attempt < maxAttempts && transient) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
         setIntegrations(null);
-        setIntegrationsError('Backend health endpoint did not return a valid environment mode.');
-      } else {
-        setIntegrations(nextIntegrations);
+        setIntegrationsError(err?.message || 'Unable to reach the EVERWELL backend API.');
       }
-    } catch (err) {
-      setIntegrations(null);
-      setIntegrationsError(err?.message || 'Unable to reach the EVERWELL backend API.');
-    } finally {
-      setIntegrationsLoading(false);
     }
+    setIntegrationsLoading(false);
   }, []);
 
   const integrationState = integrationsLoading
