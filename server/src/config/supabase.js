@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { env } from './env.js';
+import { env, isPasswordOnlySuperadminEnabled } from './env.js';
 import { getEmailIntegrationStatus } from '../services/emailService.js';
 
 export const supabaseAdmin = env.hasSupabase
@@ -49,6 +49,7 @@ export async function getIntegrationStatus() {
   const ollama = await checkOllamaAvailability();
   return {
     mode: env.demoMode ? 'DEMO_MODE' : 'LIVE_SUPABASE',
+    adminLoginAvailable: isPasswordOnlySuperadminEnabled(),
     database: {
       configured: env.hasSupabase && !env.demoMode,
       provider: env.hasSupabase && !env.demoMode ? 'Supabase PostgreSQL' : 'Local Persisted Demo Store (Fictional Data)',

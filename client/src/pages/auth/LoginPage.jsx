@@ -106,6 +106,13 @@ export default function LoginPage() {
     }
   };
 
+  const showAdminPasswordLogin =
+    (integrationState === 'DEMO_MODE' &&
+      !demoLoading &&
+      demoModeConfirmed &&
+      Boolean(demoAdminAvailable || integrations?.adminLoginAvailable)) ||
+    (integrationState === 'LIVE_SUPABASE' && Boolean(integrations?.adminLoginAvailable));
+
   return (
     <div className="min-h-screen bg-surface flex flex-col justify-center py-6 sm:py-10 px-4 sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-5xl grid gap-6 lg:gap-8 lg:grid-cols-12 items-start">
@@ -250,19 +257,19 @@ export default function LoginPage() {
             </div>
           )}
 
-          {integrationState === 'DEMO_MODE' && !demoLoading && demoModeConfirmed && demoAdminAvailable && (
+          {showAdminPasswordLogin && (
             <div className="ew-card p-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-skybrand-700">
                   <Building2 className="h-3.5 w-3.5" />
-                  Admin
+                  Superadmin / Admin
                 </div>
                 <span className="rounded-md bg-skybrand-50 px-2 py-0.5 text-[10px] font-bold text-skybrand-700">
-                  Platform Admin (Demo)
+                  {integrationState === 'DEMO_MODE' ? 'Platform Admin (Demo)' : 'Password-Only Access'}
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Password-only Demo Mode login to the EVERWELL Admin Dashboard. Enter the server-configured password.
+                Password-only login to the EVERWELL Admin Dashboard. Enter the server-configured Superadmin password.
               </p>
               {adminError && <BannerNotice variant="danger">{adminError}</BannerNotice>}
               <form onSubmit={handleAdminSubmit} className="flex flex-col gap-2 sm:flex-row">

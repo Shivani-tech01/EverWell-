@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { v4 as uuidv4 } from 'uuid';
-import { env } from '../config/env.js';
+import { env, getConfiguredAdminPassword, isPasswordOnlySuperadminEnabled } from '../config/env.js';
 import { supabaseAdmin, createEphemeralAnonClient } from '../config/supabase.js';
 import {
   signSessionToken,
   signDemoAdminToken,
+  signSuperadminPasswordToken,
   isDesignatedSuperadminEmail,
   isSuperadminEnforcementActive,
 } from '../middleware/auth.js';
@@ -66,7 +67,7 @@ async function getRoleContext(profile) {
 }
 
 function verifyTempAdminPassword(candidate = '') {
-  const configured = String(env.demoAdminPassword || '');
+  const configured = getConfiguredAdminPassword();
   if (!configured) return false;
   const candidateDigest = crypto.createHash('sha256').update(String(candidate)).digest();
   const configuredDigest = crypto.createHash('sha256').update(configured).digest();
@@ -138,7 +139,7 @@ export async function getDemoAccounts(req, res) {
   }
   return res.json({
     demoMode: true,
-    demoAdminAvailable: Boolean(env.demoMode && env.nodeEnv !== 'production' && env.demoAdminPassword),
+    demoAdminAvailable: Boolean(env.demoMode && isPasswordOnlySuperadminEnabled()),
     note: 'Development-only fictional demo accounts. Password for all demo accounts: EverwellDemo@2026',
     superadminNote:
       'Superadmin access is restricted exclusively to the designated platform owner account. Sign in via the form using your provisioned credentials.',
@@ -155,14 +156,14 @@ export async function getDemoAccounts(req, res) {
 
 export async function adminLogin(req, res, next) {
   try {
-    if (!env.demoMode || env.nodeEnv === 'production') {
-      return res.status(403).json({
-        error: 'Password-only Admin login is only permitted in development Demo Mode.',
-      });
-    }
-    if (!env.demoAdminPassword) {
+    if (!isPasswordOnlySuperadminEnabled()) {
+      if (!env.demoMode) {
+        return res.status(403).json({
+          error: 'Password-only Superadmin login is disabled until SUPERADMIN_PASSWORD is configured on the server.',
+        });
+      }
       return res.status(503).json({
-        error: 'Admin login is disabled because DEMO_ADMIN_PASSWORD is not configured on the server.',
+        error: 'Admin login is disabled because neither DEMO_ADMIN_PASSWORD nor SUPERADMIN_PASSWORD is configured on the server.',
       });
     }
 
@@ -171,19 +172,50 @@ export async function adminLogin(req, res, next) {
       return res.status(401).json({ error: 'Invalid Admin password.' });
     }
 
-    const token = signDemoAdminToken();
+    if (env.demoMode) {
+      const token = signDemoAdminToken();
+      return res.json({
+        token,
+        user: {
+          id: 'demo-admin',
+          email: '',
+          full_name: 'Admin',
+          phone: '',
+          role: 'SUPERADMIN',
+          preferred_language: 'en',
+          avatar_initials: 'AD',
+          is_demo_admin: true,
+        },
+        context: {},
+      });
+    }
+
+    const profile = await selectOne('profiles', {}, { email: env.designatedSuperadminEmail });
+    if (
+      !profile ||
+      !profile.is_active ||
+      profile.role !== 'SUPERADMIN' ||
+      !isDesignatedSuperadminEmail(profile.email)
+    ) {
+      return res.status(403).json({
+        error: 'Designated Superadmin account is not provisioned or inactive.',
+      });
+    }
+
+    const token = signSuperadminPasswordToken(profile);
+    await recordAuditLogEntry({
+      actorUserId: profile.id,
+      actorRole: 'SUPERADMIN',
+      action: 'SUPERADMIN_PASSWORD_LOGIN',
+      entityType: 'profile',
+      entityId: profile.id,
+      newValue: { sessionType: 'SUPERADMIN_PASSWORD' },
+      reason: 'Designated platform owner signed in via password-only Superadmin authentication.',
+    });
+
     return res.json({
       token,
-      user: {
-        id: 'demo-admin',
-        email: '',
-        full_name: 'Admin',
-        phone: '',
-        role: 'SUPERADMIN',
-        preferred_language: 'en',
-        avatar_initials: 'AD',
-        is_demo_admin: true,
-      },
+      user: sanitizeProfile(profile),
       context: {},
     });
   } catch (err) {
@@ -531,9 +563,9 @@ export async function login(req, res, next) {
 export async function getMe(req, res, next) {
   try {
     if (req.user?.is_demo_admin) {
-      if (!env.demoMode || env.nodeEnv === 'production') {
+      if (!env.demoMode) {
         return res.status(403).json({
-          error: 'Demo Admin sessions are disabled outside development Demo Mode.',
+          error: 'Demo Admin sessions are disabled outside Demo Mode.',
         });
       }
       return res.json({

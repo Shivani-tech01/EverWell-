@@ -43,7 +43,7 @@ function makeApi(port) {
       body: body ? (body instanceof FormData ? body : JSON.stringify(body)) : undefined,
     });
     const data = await res.json().catch(() => ({}));
-    return { status: res.status, data };
+    return { status: res.status, data, headers: res.headers };
   };
 }
 
@@ -582,18 +582,32 @@ try {
     env.demoMode = prevDemoMode;
   }
 
-  // 16. Password-only Demo Admin login -> EVERWELL Admin (Superadmin) Dashboard
-  console.log('T16. Password-only Demo Admin login opens Superadmin Dashboard APIs without Hospital Admin/Patient/Doctor access...');
+  // 16. Password-only Admin/Superadmin login -> EVERWELL Admin (Superadmin) Dashboard
+  console.log('T16. Password-only Admin/Superadmin login opens Superadmin Dashboard APIs without Hospital Admin/Patient/Doctor access...');
   const prevAdminPass = env.demoAdminPassword;
+  const prevSuperPass = env.superadminPassword;
   try {
     env.demoAdminPassword = '';
+    env.superadminPassword = '';
     assert.equal(
       (await api2('/auth/admin-login', { method: 'POST', body: { password: 'AnyPassword123' } })).status,
       503
     );
+    const healthUnset = await api2('/health');
+    assert.equal(healthUnset.status, 200);
+    assert.equal(healthUnset.data.integrations.adminLoginAvailable, false);
+    const demoUnset = await api2('/auth/demo-accounts');
+    assert.equal(demoUnset.status, 200);
+    assert.equal(demoUnset.data.demoAdminAvailable, false);
 
     const demoAdminPass = `DemoAdmin-${Date.now()}-Secret!`;
     env.demoAdminPassword = demoAdminPass;
+
+    // Health and demo-accounts report boolean availability only, never the password
+    const healthEnabled = await api2('/health');
+    assert.equal(healthEnabled.status, 200);
+    assert.equal(healthEnabled.data.integrations.adminLoginAvailable, true);
+    assert.ok(!JSON.stringify(healthEnabled.data).includes(demoAdminPass));
 
     // Wrong password rejected
     assert.equal(
@@ -648,17 +662,39 @@ try {
       403
     );
 
-    // Password-only Demo Admin disabled in production and Live Mode
+    // Hosted Demo Mode (DEMO_MODE=true + NODE_ENV=production): Admin login & portal remain functional when configured
     env.nodeEnv = 'production';
-    assert.equal((await api2('/auth/admin-login', { method: 'POST', body: { password: demoAdminPass } })).status, 403);
-    assert.equal((await api2('/superadmin/overview', { token: demoAdminToken })).status, 403);
+    const prodDemoLogin = await api2('/auth/admin-login', { method: 'POST', body: { password: demoAdminPass } });
+    assert.equal(prodDemoLogin.status, 200);
+    assert.ok(prodDemoLogin.headers.get('ratelimit-limit'), 'Rate limiter headers must be active on /auth/admin-login');
+    assert.equal((await api2('/auth/me', { token: demoAdminToken })).status, 200);
+    assert.equal((await api2('/superadmin/overview', { token: demoAdminToken })).status, 200);
+    const prodDemoAccounts = await api2('/auth/demo-accounts');
+    assert.equal(prodDemoAccounts.status, 200);
+    assert.equal(prodDemoAccounts.data.demoAdminAvailable, true);
+    assert.ok(!JSON.stringify(prodDemoAccounts.data).includes(demoAdminPass));
+
+    // Dedicated SUPERADMIN_PASSWORD also works in hosted Demo Mode when DEMO_ADMIN_PASSWORD is unset
+    const superPass = `SuperOwner-${Date.now()}#Auth`;
+    env.demoAdminPassword = '';
+    env.superadminPassword = superPass;
+    assert.equal((await api2('/auth/admin-login', { method: 'POST', body: { password: demoAdminPass } })).status, 401);
+    const superLogin = await api2('/auth/admin-login', { method: 'POST', body: { password: superPass } });
+    assert.equal(superLogin.status, 200);
+    assert.equal(superLogin.data.user.role, 'SUPERADMIN');
+    assert.equal((await api2('/superadmin/overview', { token: superLogin.data.token })).status, 200);
+
+    // Live Mode (DEMO_MODE=false): DEMO_ADMIN_PASSWORD & DEMO_ADMIN JWTs remain strictly disabled (403)
     env.nodeEnv = prevNodeEnv;
     env.demoMode = false;
+    env.demoAdminPassword = demoAdminPass;
+    env.superadminPassword = '';
     assert.equal((await api2('/auth/admin-login', { method: 'POST', body: { password: demoAdminPass } })).status, 403);
     const liveOverview = await api2('/superadmin/overview', { token: demoAdminToken });
     assert.ok(liveOverview.status === 401 || liveOverview.status === 403);
   } finally {
     env.demoAdminPassword = prevAdminPass;
+    env.superadminPassword = prevSuperPass;
     env.nodeEnv = prevNodeEnv;
     env.demoMode = prevDemoMode;
   }

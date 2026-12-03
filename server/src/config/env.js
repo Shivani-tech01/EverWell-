@@ -169,6 +169,7 @@ export const env = {
   resendApiKey: process.env.RESEND_API_KEY || '',
   otpSecret: validated.otpSecret,
   demoAdminPassword: process.env.DEMO_ADMIN_PASSWORD || '',
+  superadminPassword: process.env.SUPERADMIN_PASSWORD || '',
   designatedSuperadminEmail: (process.env.DESIGNATED_SUPERADMIN_EMAIL || 'shivanirsingh01@gmail.com')
     .toLowerCase()
     .trim(),
@@ -179,3 +180,14 @@ export const env = {
   rootDir,
   serverDir: path.resolve(__dirname, '../..'),
 };
+
+export function getConfiguredAdminPassword() {
+  if (env.demoMode) {
+    return String(env.superadminPassword || env.demoAdminPassword || '');
+  }
+  return String(env.superadminPassword || '');
+}
+
+export function isPasswordOnlySuperadminEnabled() {
+  return Boolean(getConfiguredAdminPassword());
+}

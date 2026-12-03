@@ -42,10 +42,22 @@ export function signDemoAdminToken() {
   );
 }
 
+export function signSuperadminPasswordToken(profile) {
+  return jwt.sign(
+    {
+      sub: profile.id,
+      email: profile.email,
+      sessionType: 'SUPERADMIN_PASSWORD',
+    },
+    env.jwtSecret,
+    { expiresIn: '2h' }
+  );
+}
+
 export function isAuthorizedSuperadminUser(user) {
   if (!user || user.role !== 'SUPERADMIN') return false;
   if (!isSuperadminEnforcementActive()) return true;
-  if (user.is_demo_admin && env.demoMode && env.nodeEnv !== 'production') return true;
+  if (user.is_demo_admin && env.demoMode) return true;
   return isDesignatedSuperadminEmail(user.email);
 }
 
@@ -67,16 +79,23 @@ export async function authenticate(req, res, next) {
 
     if (!env.demoMode && supabaseAdmin) {
       const { data, error } = await supabaseAdmin.auth.getUser(token);
-      if (error || !data?.user) {
+      if (!error && data?.user) {
+        userId = data.user.id;
+      } else if (env.superadminPassword) {
+        const decoded = jwt.verify(token, env.jwtSecret);
+        if (decoded?.sessionType !== 'SUPERADMIN_PASSWORD' || !decoded?.sub) {
+          return res.status(401).json({ error: 'Invalid or expired Supabase session token.' });
+        }
+        userId = decoded.sub;
+      } else {
         return res.status(401).json({ error: 'Invalid or expired Supabase session token.' });
       }
-      userId = data.user.id;
     } else {
       const decoded = jwt.verify(token, env.jwtSecret);
       if (decoded?.sessionType === 'DEMO_ADMIN') {
-        if (!env.demoMode || env.nodeEnv === 'production') {
+        if (!env.demoMode) {
           return res.status(403).json({
-            error: 'Demo Admin sessions are disabled outside development Demo Mode.',
+            error: 'Demo Admin sessions are disabled outside Demo Mode.',
           });
         }
         req.user = {
