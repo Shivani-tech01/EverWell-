@@ -108,3 +108,6 @@ Shared password for all demo accounts: `EverwellDemo@2026`
 3. **OpenAI-Compatible Provider**: Set `AI_PROVIDER=openai_compatible`, `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_CHAT_MODEL`.
 
 See [`docs/SECURITY_AND_COMPLIANCE.md`](./docs/SECURITY_AND_COMPLIANCE.md) for pre-production legal, privacy, and security requirements.
+
+
+
