@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { HeartPulse, ArrowRight, ShieldCheck, KeyRound, Sparkles, Building2 } from 'lucide-react';
+import { HeartPulse, ArrowRight, ShieldCheck, KeyRound, Sparkles, Building2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { useAuth, getHomePathForRole } from '../../context/AuthContext.jsx';
 import { api } from '../../services/api.js';
 import { BannerNotice } from '../../components/common/UIPrimitives.jsx';
 
 export default function LoginPage() {
-  const { login, adminLogin, integrations } = useAuth();
+  const { login, adminLogin, integrations, integrationState, integrationsLoading, integrationsError, reloadHealth } =
+    useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -16,23 +17,53 @@ export default function LoginPage() {
   const [adminError, setAdminError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [demoAccounts, setDemoAccounts] = useState([]);
+  const [demoModeConfirmed, setDemoModeConfirmed] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [demoError, setDemoError] = useState('');
   const [superadminNote, setSuperadminNote] = useState('');
   const [demoAdminAvailable, setDemoAdminAvailable] = useState(false);
 
-  useEffect(() => {
-    api
-      .demoAccounts()
-      .then((res) => {
+  const loadDemoAccounts = React.useCallback(async () => {
+    setDemoLoading(true);
+    setDemoError('');
+    try {
+      const res = await api.demoAccounts();
+      const confirmed = res?.demoMode === true;
+      setDemoModeConfirmed(confirmed);
+      if (confirmed) {
         setDemoAccounts(res.accounts || []);
         setSuperadminNote(res.superadminNote || '');
         setDemoAdminAvailable(Boolean(res.demoAdminAvailable));
-      })
-      .catch(() => {
+      } else {
         setDemoAccounts([]);
         setSuperadminNote('');
         setDemoAdminAvailable(false);
-      });
+        setDemoError('Backend did not confirm demoMode: true.');
+      }
+    } catch (err) {
+      setDemoModeConfirmed(false);
+      setDemoAccounts([]);
+      setSuperadminNote('');
+      setDemoAdminAvailable(false);
+      setDemoError(err?.message || 'Unable to load demo accounts from backend.');
+    } finally {
+      setDemoLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    if (integrationState !== 'DEMO_MODE') {
+      setDemoModeConfirmed(false);
+      setDemoAccounts([]);
+      setSuperadminNote('');
+      setDemoAdminAvailable(false);
+      setDemoError('');
+      setDemoLoading(false);
+      return;
+    }
+
+    loadDemoAccounts();
+  }, [integrationState, loadDemoAccounts]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -150,7 +181,31 @@ export default function LoginPage() {
 
         {/* Right Info / Demo Accounts Panel */}
         <div className="lg:col-span-6 space-y-4">
-          {integrations?.mode === 'DEMO_MODE' && demoAccounts.length > 0 && (
+          {integrationState === 'DEMO_MODE' && demoLoading && (
+            <div className="ew-card p-6 space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-tealcare-700">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Loading Demo Accounts
+              </div>
+              <p className="text-xs text-slate-500">Fetching fictional portal accounts from the backend...</p>
+            </div>
+          )}
+
+          {integrationState === 'DEMO_MODE' && !demoLoading && demoError && (
+            <div className="ew-card border-amber-200 bg-amber-50/40 p-6 space-y-3">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-800">
+                <AlertTriangle className="h-4 w-4" />
+                Demo Accounts Unavailable
+              </div>
+              <p className="text-xs text-amber-950">{demoError}</p>
+              <button type="button" onClick={loadDemoAccounts} className="ew-btn-secondary text-xs">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Demo Accounts
+              </button>
+            </div>
+          )}
+
+          {integrationState === 'DEMO_MODE' && !demoLoading && demoModeConfirmed && demoAccounts.length > 0 && (
             <div className="ew-card p-6">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-tealcare-700">
@@ -161,7 +216,7 @@ export default function LoginPage() {
                   Test Portals Instantly (Fictional Data)
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Shared password for demo accounts: <code className="font-mono font-semibold text-navy-800">EverwellDemo@2026</code>
+                  Select a fictional account below to explore its role-based portal in Demo Mode.
                 </p>
               </div>
 
@@ -195,7 +250,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          {integrations?.mode === 'DEMO_MODE' && (
+          {integrationState === 'DEMO_MODE' && !demoLoading && demoModeConfirmed && demoAdminAvailable && (
             <div className="ew-card p-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-skybrand-700">
@@ -210,11 +265,6 @@ export default function LoginPage() {
                 Password-only Demo Mode login to the EVERWELL Admin Dashboard. Enter the server-configured password.
               </p>
               {adminError && <BannerNotice variant="danger">{adminError}</BannerNotice>}
-              {!demoAdminAvailable && (
-                <p className="text-[11px] text-amber-700">
-                  Server environment variable <code className="font-mono">DEMO_ADMIN_PASSWORD</code> is not currently set.
-                </p>
-              )}
               <form onSubmit={handleAdminSubmit} className="flex flex-col gap-2 sm:flex-row">
                 <input
                   type="password"
@@ -231,7 +281,19 @@ export default function LoginPage() {
             </div>
           )}
 
-          {integrations?.mode !== 'DEMO_MODE' && (
+          {integrationState === 'LOADING' && (
+            <div className="ew-card p-6 space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-skybrand-700">
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                Checking Backend Status
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Verifying EVERWELL API connectivity and runtime environment mode...
+              </p>
+            </div>
+          )}
+
+          {integrationState === 'LIVE_SUPABASE' && (
             <div className="ew-card p-6 space-y-2">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-tealcare-700">
                 <ShieldCheck className="h-4 w-4" />
@@ -245,10 +307,51 @@ export default function LoginPage() {
             </div>
           )}
 
-          <BannerNotice variant="info" title="Security & Integration Transparency">
-            {integrations?.mode === 'DEMO_MODE'
-              ? `Running in Demo Mode (${integrations?.database?.provider}). AI Status: ${integrations?.ai?.note}`
-              : 'Connected to live Supabase PostgreSQL & Auth.'}
+          {integrationState === 'BACKEND_UNAVAILABLE' && (
+            <div className="ew-card border-amber-200 bg-amber-50/40 p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-800">
+                  <AlertTriangle className="h-4 w-4" />
+                  Backend Service Unavailable
+                </div>
+                <span className="rounded-md bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-900">
+                  BACKEND_UNAVAILABLE
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-amber-950">
+                Unable to reach the EVERWELL API health endpoint to verify environment mode. Sign-in and registration
+                requests may fail until the backend service is reachable.
+              </p>
+              {integrationsError && (
+                <p className="rounded-lg border border-amber-200 bg-white/80 px-3 py-2 font-mono text-[11px] text-amber-900 break-words">
+                  {integrationsError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={integrationsLoading}
+                onClick={reloadHealth}
+                className="ew-btn-secondary text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${integrationsLoading ? 'animate-spin' : ''}`} />
+                Retry Connection
+              </button>
+            </div>
+          )}
+
+          <BannerNotice
+            variant={integrationState === 'BACKEND_UNAVAILABLE' ? 'warning' : 'info'}
+            title="Security & Integration Transparency"
+          >
+            {integrationState === 'LOADING' && 'Checking backend integration status...'}
+            {integrationState === 'DEMO_MODE' &&
+              `Running in Demo Mode (${integrations?.database?.provider}). AI Status: ${integrations?.ai?.note}`}
+            {integrationState === 'LIVE_SUPABASE' &&
+              (integrations?.database?.configured
+                ? 'Connected to live Supabase PostgreSQL & Auth.'
+                : 'Running in Live Mode, but Supabase database configuration is incomplete.')}
+            {integrationState === 'BACKEND_UNAVAILABLE' &&
+              'Backend API is currently unreachable — unable to verify Demo Mode or live Supabase connectivity.'}
           </BannerNotice>
         </div>
       </div>

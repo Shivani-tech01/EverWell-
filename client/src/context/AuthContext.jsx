@@ -23,16 +23,40 @@ export function AuthProvider({ children }) {
   const [contextData, setContextData] = useState({});
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [integrations, setIntegrations] = useState(null);
+  const [integrationsLoading, setIntegrationsLoading] = useState(true);
+  const [integrationsError, setIntegrationsError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadHealth = useCallback(async () => {
+    setIntegrationsLoading(true);
+    setIntegrationsError('');
     try {
       const h = await api.health();
-      setIntegrations(h.integrations || null);
-    } catch {
+      const nextIntegrations = h?.integrations || null;
+      if (
+        !nextIntegrations ||
+        (nextIntegrations.mode !== 'DEMO_MODE' && nextIntegrations.mode !== 'LIVE_SUPABASE')
+      ) {
+        setIntegrations(null);
+        setIntegrationsError('Backend health endpoint did not return a valid environment mode.');
+      } else {
+        setIntegrations(nextIntegrations);
+      }
+    } catch (err) {
       setIntegrations(null);
+      setIntegrationsError(err?.message || 'Unable to reach the EVERWELL backend API.');
+    } finally {
+      setIntegrationsLoading(false);
     }
   }, []);
+
+  const integrationState = integrationsLoading
+    ? 'LOADING'
+    : integrations?.mode === 'DEMO_MODE'
+      ? 'DEMO_MODE'
+      : integrations?.mode === 'LIVE_SUPABASE'
+        ? 'LIVE_SUPABASE'
+        : 'BACKEND_UNAVAILABLE';
 
   const refreshMe = useCallback(async () => {
     const token = getStoredToken();
@@ -120,6 +144,10 @@ export function AuthProvider({ children }) {
         contextData,
         unreadNotifications,
         integrations,
+        integrationState,
+        integrationsLoading,
+        integrationsError,
+        reloadHealth: loadHealth,
         loading,
         login,
         adminLogin,

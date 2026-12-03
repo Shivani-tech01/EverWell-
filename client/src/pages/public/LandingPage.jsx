@@ -20,7 +20,33 @@ import {
 import { useAuth, getHomePathForRole } from '../../context/AuthContext.jsx';
 
 export default function LandingPage() {
-  const { user, integrations } = useAuth();
+  const { user, integrations, integrationState } = useAuth();
+
+  const statusPillConfig = {
+    LOADING: {
+      cls: 'border-slate-200 bg-slate-50 text-slate-600',
+      label: 'Checking Backend Status...',
+    },
+    DEMO_MODE: {
+      cls: 'border-skybrand-200 bg-skybrand-50 text-skybrand-700',
+      label: 'Demo Ready Mode',
+    },
+    LIVE_SUPABASE: {
+      cls: integrations?.database?.configured
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+        : 'border-amber-200 bg-amber-50 text-amber-800',
+      label: integrations?.database?.configured
+        ? 'Live Supabase Connected'
+        : 'Live Mode (Database Pending)',
+    },
+    BACKEND_UNAVAILABLE: {
+      cls: 'border-amber-200 bg-amber-50 text-amber-800',
+      label: 'Backend Connection Unavailable',
+    },
+  }[integrationState] || {
+    cls: 'border-amber-200 bg-amber-50 text-amber-800',
+    label: 'Backend Connection Unavailable',
+  };
 
   return (
     <div className="min-h-screen bg-white text-slate-700">
@@ -234,8 +260,8 @@ export default function LandingPage() {
               End-to-End Discharge Recovery Workflow
             </h2>
           </div>
-          <span className="rounded-full border border-skybrand-200 bg-skybrand-50 px-3.5 py-1 text-xs font-semibold text-skybrand-700">
-            {integrations?.mode === 'DEMO_MODE' ? 'Demo Ready Mode' : 'Live Supabase Connected'}
+          <span className={`rounded-full border px-3.5 py-1 text-xs font-semibold ${statusPillConfig.cls}`}>
+            {statusPillConfig.label}
           </span>
         </div>
 
